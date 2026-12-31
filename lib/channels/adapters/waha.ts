@@ -216,6 +216,13 @@ export const wahaAdapter: ChannelAdapter = {
     }
   },
 
+  async restartSession(input: { sessionRef: string }): Promise<string> {
+    const client = getWahaClient();
+    if (!client) throw new Error("waha_not_configured");
+    await client.stopSession(input.sessionRef);
+    return (await client.startSession(input.sessionRef)).status ?? "STARTING";
+  },
+
   async listGroups(input: { sessionRef: string }) {
     const client = getWahaClient();
     if (!client) throw new Error("waha_not_configured");
