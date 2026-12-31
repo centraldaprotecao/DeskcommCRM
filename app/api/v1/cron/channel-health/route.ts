@@ -17,22 +17,19 @@
  *
  * ─── O que ele NÃO faz ─────────────────────────────────────────────────────
  *
- * Não reinicia sessão. Religar sozinho uma conexão que caiu por bloqueio da
- * plataforma é a receita para transformar uma suspensão temporária em definitiva
- * — e reconectar exige, com frequência, um humano com o celular na mão. O vigia
- * informa; a decisão é de quem lê.
+ * Não INSISTE. Religar sem parar uma conexão que caiu por bloqueio da plataforma é
+ * a receita para transformar uma suspensão temporária em definitiva. Por isso são no
+ * máximo 3 reinícios suaves por queda, espaçados (`lib/channels/religar.ts`), e nunca
+ * logout: descartar a credencial exige um humano com o celular na mão.
  *
  * ─── E o watchdog do worker, que RELIGA? ───────────────────────────────────
  *
  * `lib/agent-engine/edge/crm/session-reconciler.ts` religa — e as duas regras
  * não se contradizem porque falam de estados diferentes. Ele retoma APENAS
  * `STOPPED`, que é a sessão que o transporte não iniciou (contêiner reiniciado,
- * com a credencial intacta no volume), e NUNCA `FAILED` nem `SCAN_QR_CODE`, que
- * são justamente os estados de sessão derrubada pela plataforma ou deslogada. É
- * sobre esses dois que o parágrafo acima fala, e sobre eles nada religa sozinho.
- *
- * Se alguém for afrouxar aquele filtro, é este parágrafo que precisa cair
- * primeiro — e a razão dele continua de pé.
+ * com a credencial intacta no volume), a cada minuto e sem teto. `FAILED` fica
+ * AQUI, com teto, porque pode ser bloqueio. `SCAN_QR_CODE` não é de ninguém: espera
+ * o celular. Não junte os dois filtros: o worker não conta tentativas.
  *
  * Auth: Bearer INTERNAL_CRON_SECRET|INTERNAL_SECRET (fail-closed), como os demais.
  *
@@ -53,6 +50,7 @@ import {
   type ChannelSessionRef,
 } from "@/lib/channels";
 import { sincronizarSaudeDaConexao } from "@/lib/channels/health";
+import { religarSeForAVez } from "@/lib/channels/religar";
 import { ehNomeDeSessaoE2E } from "@/lib/channels/sessoes-e2e";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -70,6 +68,7 @@ type LinhaDeSessao = ChannelSessionRef & {
   display_name: string | null;
   phone_number: string | null;
   archived_at: string | null;
+  consecutive_health_fails: number | null;
 };
 
 async function handle(req: NextRequest): Promise<Response> {
@@ -87,7 +86,7 @@ async function handle(req: NextRequest): Promise<Response> {
   const { data, error } = await admin
     .from("channel_sessions")
     .select(
-      `id, organization_id, status, display_name, phone_number, archived_at, ${CHANNEL_SESSION_REF_COLUMNS}`,
+      `id, organization_id, status, display_name, phone_number, archived_at, consecutive_health_fails, ${CHANNEL_SESSION_REF_COLUMNS}`,
     )
     .is("archived_at", null)
     .limit(LIMITE);
@@ -177,6 +176,11 @@ async function handle(req: NextRequest): Promise<Response> {
         apelido,
       );
       desfechos[desfecho] = (desfechos[desfecho] ?? 0) + 1;
+
+      if (saude.reachable) {
+        const religou = await religarSeForAVez(admin, s, statusFinal, sessionRef, adapter);
+        if (religou) desfechos[religou] = (desfechos[religou] ?? 0) + 1;
+      }
     } catch (err) {
       // Uma sessão problemática não derruba o lote — as outras ainda precisam
       // ser vigiadas, e é justamente numa rodada assim que alguma pode ter caído.

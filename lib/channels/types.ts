@@ -380,6 +380,12 @@ export interface ChannelAdapter {
    */
   checkHealth?(input: ChannelTenantScope & { sessionRef: string }): Promise<ChannelHealth>;
 
+  /**
+   * Reinício SUAVE da sessão (parar + subir, sem logout): a credencial continua valendo e o
+   * número volta sem QR. Devolve o status novo. Ausente = o canal não tem sessão para reiniciar.
+   */
+  restartSession?(input: { sessionRef: string }): Promise<string>;
+
   /** Grupos do número. Ausente = o canal não lista grupos. */
   listGroups?(input: { sessionRef: string }): Promise<ChannelGroup[]>;
 

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConexaoCaidaBanner } from "@/components/app/ConexaoCaidaBanner";
 import { AuthProvider } from "@/hooks/auth/AuthProvider";
@@ -6,6 +6,9 @@ import { IdiomaProvider } from "@/lib/i18n/IdiomaProvider";
 import type { AuthUser, Role } from "@/lib/auth/types";
 import type { ConexaoCaida } from "@/lib/channels/health";
 
+const { refresh, post } = vi.hoisted(() => ({ refresh: vi.fn(), post: vi.fn(async () => ({})) }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useRouter: () => ({ refresh }) }));
+vi.mock("@/lib/api/client", () => ({ apiClient: { post } }));
 vi.mock("@/lib/supabase/browser", () => ({
   resetRealtimeAuthentication: vi.fn(),
   createClient: () => ({ auth: { refreshSession: vi.fn() } }),
@@ -65,5 +68,30 @@ describe.each(["pt-BR", "es"] as const)("alerta de conexão em %s", locale => {
     expect(screen.getByRole("alert")).toBeVisible();
     mounted.rerender(view("agent", locale, baseUser, []));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("botão Religar WhatsApp", () => {
+  it("tenta sem QR, espera e relê a tela; se continuar caído, aponta o QR", async () => {
+    vi.useFakeTimers();
+    try {
+      render(view("admin", "pt-BR", baseUser, [{ id: "channel", apelido: "Vendas", status: "FAILED" }]));
+      fireEvent.click(screen.getByRole("button", { name: "Religar WhatsApp" }));
+      expect(post).toHaveBeenCalledWith("/api/v1/channel-sessions/channel/reconnect", {});
+      expect(screen.getByRole("button", { name: "Religando…" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(9_000));
+      expect(refresh).toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Não voltou sozinho");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("não aparece para quem só precisa ler o QR, nem para atendente", () => {
+    const { unmount } = render(view("admin", "pt-BR"));
+    expect(screen.queryByRole("button", { name: "Religar WhatsApp" })).toBeNull();
+    unmount();
+    render(view("agent", "pt-BR", baseUser, [{ id: "channel", apelido: "Vendas", status: "FAILED" }]));
+    expect(screen.queryByRole("button", { name: "Religar WhatsApp" })).toBeNull();
   });
 });

@@ -28,9 +28,12 @@
 // idioma por prop — mudando a assinatura e todo chamador — ou passa a ser
 // client e o lê de onde já está. Ele não faz nada de servidor: é Link e prosa.
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { startTransition, useState } from "react";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
+import { apiClient } from "@/lib/api/client";
 import { ROLE_RANK } from "@/lib/auth/types";
 import type { ConexaoCaida } from "@/lib/channels/health";
 
@@ -75,12 +78,54 @@ export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
           {` — ${t("nenhuma mensagem entra nem sai.")}`}
         </span>
       </div>
-      {podeAbrirConexoes ? <Link
+      {podeAbrirConexoes ? <div className="flex items-center gap-2">
+        <BotaoReligar caidas={caidas} />
+        <Link
         href="/app/connections"
         className="rounded-md border border-red-400 bg-white/70 px-3 py-1 font-medium text-red-950 hover:bg-white dark:border-red-700 dark:bg-red-900/40 dark:text-red-50 dark:hover:bg-red-900/70"
       >
         {precisaEscanear ? t("Escanear o QR") : t("Ver conexões")}
-      </Link> : <span>{t("Peça a quem administra para revisar a conexão do WhatsApp.")}</span>}
+      </Link></div> : <span>{t("Peça a quem administra para revisar a conexão do WhatsApp.")}</span>}
     </div>
+  );
+}
+
+/** Quanto a sessão leva para dizer se voltou. Medido na DOR$: ~4 s quando a credencial vale. */
+const ESPERA_MS = 8_000;
+
+/**
+ * Um clique tenta voltar SEM QR (reinício suave). Só para sessão caída ou parada: a que já
+ * pede QR não volta assim, e o botão ali só faria a pessoa perder tempo.
+ */
+function BotaoReligar({ caidas }: { caidas: ConexaoCaida[] }) {
+  const t = useT();
+  const router = useRouter();
+  const [estado, setEstado] = useState<"parado" | "religando" | "nao_voltou">("parado");
+  const religaveis = caidas.filter((c) => c.status !== "SCAN_QR_CODE");
+  if (religaveis.length === 0) return null;
+
+  async function religar() {
+    setEstado("religando");
+    await Promise.allSettled(religaveis.map((c) => apiClient.post(`/api/v1/channel-sessions/${c.id}/reconnect`, {})));
+    await new Promise((resolve) => setTimeout(resolve, ESPERA_MS));
+    // Na mesma transição do refresh: se voltou, a faixa some e a mensagem nem chega a aparecer.
+    startTransition(() => {
+      router.refresh();
+      setEstado("nao_voltou");
+    });
+  }
+
+  return (
+    <>
+      {estado === "nao_voltou" && <span>{t("Não voltou sozinho. Abra Conexões e leia o QR.")}</span>}
+      <button
+        type="button"
+        onClick={() => void religar()}
+        disabled={estado === "religando"}
+        className="rounded-md bg-red-700 px-3 py-1 font-medium text-white hover:bg-red-800 disabled:opacity-60"
+      >
+        {estado === "religando" ? t("Religando…") : t("Religar WhatsApp")}
+      </button>
+    </>
   );
 }
